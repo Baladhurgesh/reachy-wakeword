@@ -115,43 +115,108 @@ def _load_rir():
     return clips
 
 
+def _rms(samples):
+    return float(np.sqrt(np.mean(np.square(samples), dtype=np.float64)))
+
+
+def _restore_rms(signal, target_rms):
+    return signal * (target_rms / (_rms(signal) or 1.0))
+
+
 def _mix(pcm, noise, rir, rng):
+    """Add room and noise without changing the take's loudness.
+
+    The voice is returned at the same RMS as the recording. Noise stays 12–24 dB
+    under that voice. Only a clip that would clip is turned down.
+    """
     signal = pcm.astype(np.float32) / 32768.0
+    voice_rms = _rms(signal)
     if rng.random() < 0.85:
         room = rir[int(rng.integers(0, len(rir)))]
         signal = np.convolve(signal, room / (np.linalg.norm(room) + 1e-8), mode="full")
         signal = signal[: max(len(pcm), RATE)]
+        signal = _restore_rms(signal, voice_rms)
     background = noise[int(rng.integers(0, len(noise)))]
     if len(background) < len(signal):
         repeats = math.ceil(len(signal) / len(background))
         background = np.tile(background, repeats)
     start = int(rng.integers(0, max(1, len(background) - len(signal) + 1)))
     background = background[start : start + len(signal)]
-    snr = float(rng.uniform(0.0, 18.0))
+    snr = float(rng.uniform(12.0, 24.0))
     scale = math.sqrt((signal @ signal + 1e-9) / (10 ** (snr / 10) * (background @ background) + 1e-9))
     mixed = signal + scale * background
     peak = float(np.max(np.abs(mixed))) or 1.0
-    return np.clip(mixed * (30000.0 / peak), -32767, 32767).astype(np.int16)
+    limit = 32767.0 / 32768.0
+    if peak > limit:
+        mixed *= limit / peak
+    return np.clip(np.rint(mixed * 32768.0), -32767, 32767).astype(np.int16)
 
 
 def _pad(pcm, length, rng):
+    """Keep the phrase at the end. The detector only sees the latest 1.28 s."""
     if len(pcm) > length:
-        start = int(rng.integers(0, len(pcm) - length + 1))
-        return pcm[start : start + length]
-    left = int(rng.integers(0, length - len(pcm) + 1))
+        return pcm[-length:]
+    tail = int(rng.integers(0, min(length - len(pcm), RATE // 5) + 1))
     out = np.zeros(length, dtype=np.int16)
-    out[left : left + len(pcm)] = pcm
+    out[length - tail - len(pcm) : length - tail] = pcm
     return out
 
 
 def _features(frontend, clips, batch=32):
-    arrays = []
-    for start in range(0, len(clips), batch):
-        chunk = np.stack(clips[start : start + batch])
-        # Keep the newest 16 frames so the ONNX graph matches streaming openWakeWord.
-        embedded = frontend.embed_clips(chunk, batch_size=batch, ncpu=1)[:, -16:, :]
-        arrays.append(embedded)
-    return np.concatenate(arrays, axis=0).astype(np.float32)
+    """Newest 16 frames, using the robot's 512-sample blocks.
+
+    A short tail of silence flushes the phrase out of the listener's pending
+    buffer. The robot does that naturally because audio keeps arriving.
+    """
+    del batch
+    mel_name = frontend.melspec_model.get_inputs()[0].name
+    emb_name = frontend.embedding_model.get_inputs()[0].name
+    mel, emb = frontend.melspec_model.run, frontend.embedding_model.run
+    hop, overlap, block = 1280, 480, 512
+    rows = []
+    for clip in clips:
+        audio = np.concatenate([clip, np.zeros(hop + overlap, np.int16)])
+        pending = np.zeros(overlap, np.int16)
+        spec = np.full((76, 32), -8, np.float32)
+        frames = np.empty((16, 96), np.float32)
+        frames[:] = emb(None, {emb_name: spec[None, :, :, None]})[0].reshape(96)
+        for start in range(0, len(audio) - block + 1, block):
+            pending = np.concatenate([pending, audio[start : start + block]])
+            if len(pending) < hop + overlap:
+                continue
+            window = pending[: hop + overlap].astype(np.float32)[None, :]
+            pending = pending[hop:]
+            spec = np.vstack([spec[8:], mel(None, {mel_name: window})[0][0, 0] / 10 + 2])[-76:]
+            frames = np.vstack(
+                [frames[1:], emb(None, {emb_name: spec[None, :, :, None]})[0].reshape(96)]
+            )
+        rows.append(frames)
+    return np.stack(rows).astype(np.float32)
+
+
+REAL_SHARE = 1  # Positive rows are Reachy takes and augmented copies of those takes.
+REAL_HOLDOUT = 8
+
+
+def _load_real():
+    root = Path("real/clips")
+    clips = []
+    for path in sorted(root.glob("*.wav")):
+        audio, rate = sf.read(path, dtype="int16", always_2d=False)
+        if int(rate) != RATE:
+            raise ValueError(f"Unexpected sample rate in {path}")
+        clips.append(np.asarray(audio, dtype=np.int16).reshape(-1))
+    return clips
+
+
+def _split_real(clips, seed):
+    if len(clips) <= REAL_HOLDOUT:
+        return clips, []
+    order = np.random.default_rng(seed).permutation(len(clips))
+    held = set(order[:REAL_HOLDOUT].tolist())
+    train = [clip for index, clip in enumerate(clips) if index not in held]
+    valid = [clip for index, clip in enumerate(clips) if index in held]
+    return train, valid
 
 
 def generate_dataset(root, config):
@@ -173,6 +238,8 @@ def generate_dataset(root, config):
     length = max(RATE * 2, int(round(np.median(lengths) / 1000) * 1000) + 12000)
     counts = {"train": config["train_per_class"], "valid": config["valid_per_class"]}
     pools = {"train": train_speakers, "valid": valid_speakers}
+    real_train, real_valid = _split_real(_load_real(), config["seed"])
+    real_pools = {"train": real_train, "valid": real_valid}
     for split in SPLITS:
         rng = np.random.default_rng(config["seed"] + (0 if split == "train" else 1))
         for label in LABELS:
@@ -182,7 +249,13 @@ def generate_dataset(root, config):
                 continue
             clips = []
             prompts = config[label]
-            while len(clips) < target:
+            real_pool = real_pools[split] if label == "positive" else []
+            n_real = int(target * REAL_SHARE) if label == "positive" else 0
+            if label == "positive" and (not real_pool or n_real < target):
+                raise FileNotFoundError("real/clips has no takes for the positive set")
+            n_clean = min(len(real_pool), n_real)
+            n_aug = n_real - n_clean
+            while len(clips) < target - n_real:
                 text = prompts[int(rng.integers(0, len(prompts)))]
                 speaker = pools[split][int(rng.integers(0, len(pools[split])))]
                 pcm = voice.synthesize(
@@ -195,8 +268,13 @@ def generate_dataset(root, config):
                 write_wav(root / "wav" / split / label / f"{len(clips):05d}.wav", pcm)
                 for _ in range(config["rounds"]):
                     clips.append(_pad(_mix(pcm, noise, rooms, rng), length, rng))
-                    if len(clips) >= target:
+                    if len(clips) >= target - n_real:
                         break
+            for pcm in real_pool[:n_clean]:
+                clips.append(_pad(pcm, length, rng))
+            for _ in range(n_aug):
+                pcm = real_pool[int(rng.integers(0, len(real_pool)))]
+                clips.append(_pad(_mix(pcm, noise, rooms, rng), length, rng))
             arrays = []
             for start in range(0, len(clips), 64):
                 arrays.append(_features(frontend, clips[start : start + 64]))
@@ -208,6 +286,10 @@ def generate_dataset(root, config):
                 "length": length,
                 "train_speakers": len(train_speakers),
                 "valid_speakers": len(valid_speakers),
+                "real_train_clips": len(real_train),
+                "real_valid_clips": len(real_valid),
+                "real_share": REAL_SHARE if real_train else 0,
+                "loudness": "matched_to_source" if real_train else "synthetic",
             },
             indent=2,
         )

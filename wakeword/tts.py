@@ -11,12 +11,31 @@ from piper_phonemize import phonemize_espeak
 from . import RATE, VOICE
 
 
+def _join_piko(phonemes):
+    """One word, not “pee” then a break then “koh”.
+
+    Espeak marks that break with a second stress, and the length mark holds
+    the first syllable open. Piper then inserts a silence before the k.
+    """
+    phones = list(phonemes)
+    index = 0
+    while index <= len(phones) - 6:
+        if phones[index : index + 5] == ["p", "ˈ", "i", "ː", "k"] and phones[index + 5] in {"ˈ", "o"}:
+            phones[index : index + 5] = ["p", "ˈ", "i", "k"]
+            if phones[index + 4] == "ˈ":
+                del phones[index + 4]
+        index += 1
+    return phones
+
+
 def _ids(config, text):
-    phonemes = [
-        phone
-        for sentence in phonemize_espeak(text, config["espeak"]["voice"])
-        for phone in sentence
-    ]
+    phonemes = _join_piko(
+        [
+            phone
+            for sentence in phonemize_espeak(text, config["espeak"]["voice"])
+            for phone in sentence
+        ]
+    )
     table = config["phoneme_id_map"]
     tokens = list(table["^"])
     for phone in phonemes:

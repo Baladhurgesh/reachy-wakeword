@@ -5,6 +5,7 @@ __pycache__/
 assets/
 runs/
 recordings/
+real/
 *.wav
 *.mp3
 *.flac

@@ -51,6 +51,25 @@ def _false_positive_windows(path, frames=16, stride=1):
     return np.ascontiguousarray(windows[::stride])
 
 
+def batch_loss(scores, labels):
+    """Class-balanced BCE. A better score on either class lowers this number.
+
+    Positives pull the score up through -log(score). Negatives pull it down
+    through -log(1 - score). Each class contributes half, so a large negative
+    batch cannot swamp the phrase or inflate the printed loss.
+    """
+    scores = scores.clamp(1e-6, 1 - 1e-6).view(-1)
+    labels = labels.view(-1)
+    positive = labels > 0.5
+    negative = ~positive
+    loss = scores.new_zeros(())
+    if positive.any():
+        loss = loss - 0.5 * scores[positive].log().mean()
+    if negative.any():
+        loss = loss - 0.5 * (1 - scores[negative]).log().mean()
+    return loss
+
+
 def _metrics(scores, labels):
     predictions = (scores >= 0.5).astype(np.float32)
     accuracy = float((predictions == labels).mean())
@@ -71,7 +90,6 @@ def train_model(root, config):
     adversarial_batch = 128 if small else 50
     background, total_background = _loader(background_path, background_batch, rng)
     hours = total_background * 1.28 / 3600.0
-    max_negative_weight = 25.0 if small else 1500.0
     model = Classifier().to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=1e-3 if small else 1e-4)
     history = []
@@ -90,7 +108,6 @@ def train_model(root, config):
         if not small and step == (2 * config["steps"]) // 3:
             for group in optimizer.param_groups:
                 group["lr"] = 1e-6
-        weight = 1.0 + (max_negative_weight - 1.0) * min(1.0, step / max(1, config["steps"] // 2))
         x = torch.cat(
             [
                 positive(positive_batch).to(device),
@@ -105,15 +122,7 @@ def train_model(root, config):
             ]
         )
         scores = model(x)
-        loss = -(
-            y * torch.log(scores.clamp(1e-6, 1))
-            + weight * (1 - y) * torch.log((1 - scores).clamp(1e-6, 1))
-        )
-        if step > config["steps"] // 5:
-            hard = ((y > 0.5) & (scores < 0.999)) | ((y < 0.5) & (scores > 0.001))
-            loss = loss[hard.squeeze(1)].mean() if hard.any() else loss.mean()
-        else:
-            loss = loss.mean()
+        loss = batch_loss(scores, y)
         optimizer.zero_grad()
         loss.backward()
         optimizer.step()

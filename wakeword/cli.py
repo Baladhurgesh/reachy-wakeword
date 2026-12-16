@@ -26,7 +26,7 @@ def _parser():
     sub.add_parser("fetch", help="Download pinned public assets")
     preview = sub.add_parser("preview", help="Synthesize a few example clips")
     preview.add_argument("--count", type=int, default=8)
-    sub.add_parser("generate", help="Create synthetic clips and feature matrices")
+    sub.add_parser("generate", help="Build feature matrices from real clips and synthetic negatives")
     sub.add_parser("train", help="Train and export an ONNX detector bundle")
     return parser
 

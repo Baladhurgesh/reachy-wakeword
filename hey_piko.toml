@@ -1,6 +1,6 @@
 phrase = "Hey Piko"
-# Alternate spellings here change pronunciation or stress, not the displayed name.
-positive = ["hey piko", "hey pee-koh", "hey, pico"]
+# "pee-koh" and "hey, pico" make Piper pause inside the name.
+positive = ["hey piko"]
 negative = [
     "hey", "piko", "hey peter", "hey people", "hey pickle", "hey, pick up",
     "hey peach", "hey beagle", "hey pepper", "hey bianca", "hey nico",
