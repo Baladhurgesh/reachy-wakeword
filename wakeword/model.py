@@ -145,29 +145,32 @@ def train_model(root, config):
             history.append(record)
             state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
             checkpoints.append((record, state))
-            if best is None or (
-                recall >= best[0]["recall"] and false_per_hour <= best[0]["false_per_hour"]
-            ):
-                best = (record, state)
+            rank = recall - 0.02 * false_per_hour
+            if best is None or rank >= best[0]["rank"]:
+                best = ({**record, "rank": rank}, state)
             print(
                 f"step {step} loss={record['loss']:.4f} "
                 f"acc={accuracy:.3f} recall={recall:.3f} fp/h={false_per_hour:.2f}",
                 flush=True,
             )
             model.train()
-    kept = [
-        state
-        for record, state in checkpoints
-        if record["accuracy"] >= np.percentile([h["accuracy"] for h in history], 90)
-        and record["recall"] >= np.percentile([h["recall"] for h in history], 90)
-        and record["false_per_hour"] <= np.percentile([h["false_per_hour"] for h in history], 10)
-    ]
-    if not kept:
-        kept = [best[1]]
-    average = {
-        key: torch.stack([state[key] for state in kept]).mean(0) for key in kept[0]
-    }
-    model.load_state_dict(average)
+    if small or len(checkpoints) < 5:
+        model.load_state_dict(best[1])
+    else:
+        kept = [
+            state
+            for record, state in checkpoints
+            if record["accuracy"] >= np.percentile([h["accuracy"] for h in history], 90)
+            and record["recall"] >= np.percentile([h["recall"] for h in history], 90)
+            and record["false_per_hour"]
+            <= np.percentile([h["false_per_hour"] for h in history], 10)
+        ]
+        if not kept:
+            kept = [best[1]]
+        average = {
+            key: torch.stack([state[key] for state in kept]).mean(0) for key in kept[0]
+        }
+        model.load_state_dict(average)
     model.eval()
     export = root / "bundle"
     export.mkdir(parents=True, exist_ok=True)
