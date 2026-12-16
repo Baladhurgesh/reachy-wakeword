@@ -37,11 +37,14 @@ uv run python -m wakeword --small train
 The dry-run writes `runs/hey_piko_small/bundle/` with:
 
 ```text
-manifest.json
+manifest.json          # schema, phrase, sha256 only
 wakeword.onnx
 melspectrogram.onnx
 embedding_model.onnx
 ```
+
+Training metrics stay next to the run as `metrics.json`, not inside the robot
+manifest.
 
 For the full “Hey Piko” recipe:
 

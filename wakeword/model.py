@@ -182,7 +182,6 @@ def train_model(root, config):
         input_names=["features"],
         output_names=["score"],
         opset_version=13,
-        dynamic_axes={"features": {0: "batch"}, "score": {0: "batch"}},
     )
     onnx.checker.check_model(onnx.load(onnx_path))
     for name in FRONTEND_FILES:
@@ -191,13 +190,18 @@ def train_model(root, config):
         name: hashlib.sha256((export / name).read_bytes()).hexdigest()
         for name in ("wakeword.onnx", "melspectrogram.onnx", "embedding_model.onnx")
     }
+    # Robot apps accept only these three top-level keys.
     manifest = {
         "schema": 1,
         "phrase": config["phrase"],
         "sha256": digests,
-        "metrics": best[0],
-        "background_hours": hours,
     }
     (export / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    (root / "history.json").write_text(json.dumps(history, indent=2) + "\n")
+    (root / "metrics.json").write_text(
+        json.dumps(
+            {"metrics": best[0], "background_hours": hours, "history": history},
+            indent=2,
+        )
+        + "\n"
+    )
     return export
