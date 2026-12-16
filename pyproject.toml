@@ -1,0 +1,21 @@
+[project]
+name = "reachy-wakeword"
+version = "0.1.0"
+description = "Train a local openWakeWord detector for Reachy Mini and other Linux devices"
+license = "Apache-2.0"
+requires-python = "==3.11.*"
+dependencies = [
+    "huggingface-hub==1.28.0",
+    "numpy>=2.0,<3",
+    "onnx==1.19.1",
+    "onnxruntime==1.23.2",
+    "openwakeword==0.6.0",
+    "piper-phonemize==1.1.0",
+    "pyarrow>=22",
+    "scipy==1.16.3",
+    "soundfile==0.13.1",
+    "torch==2.8.0",
+]
+
+[tool.uv]
+environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'"]

@@ -1,0 +1,16 @@
+phrase = "Hey Piko"
+# Alternate spellings here change pronunciation or stress, not the displayed name.
+positive = ["hey piko", "hey pee-koh", "hey, pico"]
+negative = [
+    "hey", "piko", "hey peter", "hey people", "hey pickle", "hey, pick up",
+    "hey peach", "hey beagle", "hey pepper", "hey bianca", "hey nico",
+    "hey google", "hey siri", "hello piko", "okay piko", "bye piko",
+    "pico de gallo", "the peak", "hey, please go", "hey pinko", "hey peanut",
+    "hey pika", "hi pico", "hey robot", "we go", "take a peek", "pay people",
+    "hey reachy", "hey pixie", "hey pippa", "hey big guy", "pickles",
+]
+train_per_class = 25000
+valid_per_class = 2000
+rounds = 2
+steps = 50000
+seed = 41

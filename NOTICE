@@ -1,0 +1,12 @@
+reachy-wakeword
+Copyright 2026 Baladhurgesh
+
+This product includes software developed for training openWakeWord-compatible
+detectors. Runtime and training dependencies retain their own licenses:
+
+- openWakeWord (Apache-2.0)
+- Piper / piper-phonemize (MIT)
+- Google speech embedding frontend redistributed by openWakeWord (Apache-2.0)
+- Hugging Face Hub assets used during training retain their upstream dataset
+  and model licenses. Generated weights are not covered by this NOTICE until
+  you publish them with their own card.
